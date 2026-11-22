@@ -112,6 +112,32 @@ describe.skipIf(process.platform === "win32")("Codex POSIX process registration"
     },
   );
 
+  it("removes a registration when the child is absent but its parent cannot be inspected", async () => {
+    store.register("orphan", registration);
+    vi.mocked(readCodexAppServerProcessSnapshot)
+      .mockRejectedValueOnce(new ProcessInspectionError("permission"))
+      .mockResolvedValueOnce([observer]);
+
+    await expect(prepareCodexAppServerProcessRegistration()).resolves.toBeTypeOf("function");
+
+    expect(store.lookup("orphan")).toBeUndefined();
+    expect(terminateCodexAppServerOrphan).not.toHaveBeenCalled();
+  });
+
+  it("keeps a registration when the child is live but its parent cannot be inspected", async () => {
+    store.register("orphan", registration);
+    vi.mocked(readCodexAppServerProcessSnapshot)
+      .mockRejectedValueOnce(new ProcessInspectionError("permission"))
+      .mockResolvedValueOnce([liveChild]);
+
+    await expect(prepareCodexAppServerProcessRegistration()).rejects.toMatchObject({
+      reason: "permission",
+    });
+
+    expect(store.lookup("orphan")).toEqual(registration);
+    expect(terminateCodexAppServerOrphan).not.toHaveBeenCalled();
+  });
+
   it.for(["state directory changed", "exited during inspection"])(
     "registers only a live child with its command: %s",
     async (mode, ctx) => {

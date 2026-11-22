@@ -88,10 +88,25 @@ async function sweepRegisteredCodexAppServerOrphans(
       throw new Error("Codex orphan cleanup exceeded its startup budget. Retry to finish cleanup.");
     }
     const registration = registrationSchema.parse(entry.value);
-    const snapshot = await readCodexAppServerProcessSnapshot(deadline, [
-      registration.parent.pid,
-      registration.child.pid,
-    ]);
+    let snapshot: Awaited<ReturnType<typeof readCodexAppServerProcessSnapshot>>;
+    try {
+      snapshot = await readCodexAppServerProcessSnapshot(deadline, [
+        registration.parent.pid,
+        registration.child.pid,
+      ]);
+    } catch (error) {
+      if (!(error instanceof ProcessInspectionError) || error.reason !== "permission") {
+        throw error;
+      }
+      const childSnapshot = await readCodexAppServerProcessSnapshot(deadline, [
+        registration.child.pid,
+      ]);
+      if (childSnapshot.some((row) => row.pid === registration.child.pid)) {
+        throw error;
+      }
+      await store.delete(entry.key);
+      continue;
+    }
     const parent = snapshot.find((row) => row.pid === registration.parent.pid);
     if (parent?.startedAt === registration.parent.startedAt && !isDeadProcessState(parent.state)) {
       continue;
