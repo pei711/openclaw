@@ -416,7 +416,6 @@ it.each(["env", "trial", "standalone"] as const)(
           collectRecoveryInventory({
             cfg,
             env: state.env,
-            committedTrialRunId: initiating.runId,
             committedTrialAt: Date.now() + 60_000,
           }).report.artifacts,
         ).toContainEqual(

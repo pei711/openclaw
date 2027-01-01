@@ -11,6 +11,7 @@ import {
   readSessionSqliteMigrationManifest,
   resolveSessionSqliteMigrationRunsDir,
   writeSessionSqliteMigrationManifest,
+  type SessionSqliteMigrationManifest,
   type SessionSqliteMigrationTargetManifest,
 } from "../infra/session-sqlite-migration-manifest.js";
 import { UPDATE_RUN_ID_PATTERN } from "../infra/update-displaced-database-receipt.js";
@@ -148,6 +149,28 @@ export function checkDoctorMigrationBackupsPending(
     : "work";
 }
 
+function finalizeDoctorMigrationManifestCompletion(
+  manifest: SessionSqliteMigrationManifest,
+  manifestPath: string,
+  ownerRunId?: string,
+): void {
+  for (const target of manifest.targets) {
+    target.validationBeforeArchive = "passed";
+    if (!ownerRunId && !manifest.updateRunId) {
+      for (const move of [...target.plannedMoves, ...target.completedMoves]) {
+        if (move.artifact?.reason === "pre-cron-repair-backup") {
+          move.artifact.classification = "protected";
+        }
+      }
+    }
+  }
+  if (ownerRunId) {
+    manifest.updateRunId = ownerRunId;
+  }
+  manifest.completedAt = new Date().toISOString();
+  writeSessionSqliteMigrationManifest({ manifest, manifestPath });
+}
+
 export function completeDoctorMigrationBackups(
   env: NodeJS.ProcessEnv,
   verifiedDatabasePaths: readonly string[],
@@ -163,18 +186,7 @@ export function completeDoctorMigrationBackups(
     versionPhaseOnly,
   )) {
     maintenance.assertAdmission();
-    for (const target of manifest.targets) {
-      target.validationBeforeArchive = "passed";
-      if (!manifest.updateRunId) {
-        for (const move of [...target.plannedMoves, ...target.completedMoves]) {
-          if (move.artifact?.reason === "pre-cron-repair-backup") {
-            move.artifact.classification = "protected";
-          }
-        }
-      }
-    }
-    manifest.completedAt = new Date().toISOString();
-    writeSessionSqliteMigrationManifest({ manifest, manifestPath });
+    finalizeDoctorMigrationManifestCompletion(manifest, manifestPath);
   }
 }
 
@@ -263,19 +275,6 @@ export function completeDoctorMigrationRepairBackup(
   maintenance.assertAdmission();
   const ownerRunId =
     manifest.updateRunId ?? resolveCronRepairUpdateRunId(env, registration.admittedUpdateRunId);
-  if (ownerRunId) {
-    manifest.updateRunId = ownerRunId;
-  } else if (move.artifact) {
-    // Standalone hold in a form shipped cleanup readers already honor;
-    // the candidate reader releases it after a later successful update.
-    move.artifact.classification = "protected";
-    const plannedArtifact = target.plannedMoves[0]?.artifact;
-    if (plannedArtifact) {
-      plannedArtifact.classification = "protected";
-    }
-  }
-  target.validationBeforeArchive = "passed";
-  manifest.completedAt = new Date().toISOString();
-  writeSessionSqliteMigrationManifest({ manifest, manifestPath });
+  finalizeDoctorMigrationManifestCompletion(manifest, manifestPath, ownerRunId);
   return true;
 }
